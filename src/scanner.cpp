@@ -60,17 +60,52 @@ std::string read_cwd(int pid) {
     return buf;
 }
 
-// Completa los datos de un contenedor docker a partir del puerto publicado.
-void fill_docker(PortInfo& info) {
-    std::string out = run(
-        "docker ps --filter publish=" + std::to_string(info.port) +
-        " --format '{{.Names}}\t{{.Image}}' 2>/dev/null");
-    out = trim(out);
-    if (out.empty()) return;
-    auto tab = out.find('\t');
-    info.is_docker = true;
-    info.container = (tab == std::string::npos) ? out : out.substr(0, tab);
-    info.image = (tab == std::string::npos) ? "" : out.substr(tab + 1);
+// Enumera los contenedores docker en ejecución y, por cada puerto de host
+// publicado dentro del rango, devuelve un PortInfo marcado como docker.
+//
+// A diferencia de la detección vía docker-proxy en /ss, esto no depende de que
+// exista un proceso escuchando: cubre `userland-proxy: false` (el reenvío lo
+// hace iptables y ss no ve ningún listener) y docker rootless.
+std::map<int, PortInfo> scan_docker(int start, int end) {
+    std::map<int, PortInfo> result;
+    std::string out =
+        run("docker ps --format '{{.Names}}\t{{.Image}}\t{{.Ports}}' 2>/dev/null");
+
+    // El campo Ports luce así:
+    //   "0.0.0.0:8080->80/tcp, :::8080->80/tcp, 9000/tcp"
+    // El puerto de host es el número entre el último ':' y '->'.
+    static const std::regex host_port_re(R"(:(\d+)->)");
+
+    std::istringstream lines(out);
+    std::string line;
+    while (std::getline(lines, line)) {
+        auto t1 = line.find('\t');
+        if (t1 == std::string::npos) continue;
+        auto t2 = line.find('\t', t1 + 1);
+        if (t2 == std::string::npos) continue;
+        std::string name = line.substr(0, t1);
+        std::string image = line.substr(t1 + 1, t2 - t1 - 1);
+        std::string ports = line.substr(t2 + 1);
+
+        auto it = std::sregex_iterator(ports.begin(), ports.end(), host_port_re);
+        for (auto end_it = std::sregex_iterator(); it != end_it; ++it) {
+            int port = 0;
+            try {
+                port = std::stoi((*it)[1].str());
+            } catch (...) {
+                continue;
+            }
+            if (port < start || port > end) continue;
+            if (result.count(port)) continue;
+            PortInfo info;
+            info.port = port;
+            info.is_docker = true;
+            info.container = name;
+            info.image = image;
+            result[port] = std::move(info);
+        }
+    }
+    return result;
 }
 
 }  // namespace
@@ -130,13 +165,21 @@ std::map<int, PortInfo> scan_ports(int start, int end) {
         }
         if (info.cmd.empty()) info.cmd = info.app;
 
-        // Detección de docker: el proceso que escucha es docker-proxy/dockerd.
-        if (info.app.find("docker-proxy") != std::string::npos ||
-            info.app.find("dockerd") != std::string::npos) {
-            fill_docker(info);
-        }
-
         result[port] = std::move(info);
+    }
+
+    // Complementa con contenedores docker. Esto (a) atribuye nombre+imagen a los
+    // puertos que ss vio como docker-proxy/dockerd, y (b) añade puertos docker
+    // que ss no vio (userland-proxy off, rootless).
+    for (auto& [port, dinfo] : scan_docker(start, end)) {
+        auto it = result.find(port);
+        if (it == result.end()) {
+            result[port] = std::move(dinfo);
+        } else if (!it->second.is_docker) {
+            it->second.is_docker = true;
+            it->second.container = dinfo.container;
+            it->second.image = dinfo.image;
+        }
     }
 
     return result;
