@@ -23,14 +23,17 @@ struct PortInfo {
     bool is_docker = false;
     std::string container;  // nombre del contenedor docker
     std::string image;      // imagen del contenedor docker
+    bool is_pm2 = false;
+    std::string pm2_name;   // nombre de la app en pm2
 
     // Firma usada para decidir si "es el mismo servicio" o fue reemplazado.
     std::string signature() const {
         if (is_docker) return "docker:" + image;
+        if (is_pm2) return "pm2:" + pm2_name;
         return cmd;
     }
 
-    bool has_process() const { return pid > 0 || is_docker; }
+    bool has_process() const { return pid > 0 || is_docker || is_pm2; }
 };
 
 // Entrada persistida en la caché, con estado e historial.

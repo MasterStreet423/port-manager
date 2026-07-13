@@ -50,6 +50,25 @@ std::string read_cmdline(int pid) {
     return trim(out);
 }
 
+// Lee /proc/<pid>/environ (KEY=VALUE separados por NUL) a un mapa.
+std::map<std::string, std::string> read_environ(int pid) {
+    std::map<std::string, std::string> env;
+    std::ifstream f("/proc/" + std::to_string(pid) + "/environ", std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    std::string raw = ss.str();
+    size_t start = 0;
+    while (start < raw.size()) {
+        size_t nul = raw.find('\0', start);
+        if (nul == std::string::npos) nul = raw.size();
+        std::string kv = raw.substr(start, nul - start);
+        auto eq = kv.find('=');
+        if (eq != std::string::npos) env[kv.substr(0, eq)] = kv.substr(eq + 1);
+        start = nul + 1;
+    }
+    return env;
+}
+
 // Lee el directorio de trabajo del proceso vía /proc/<pid>/cwd.
 std::string read_cwd(int pid) {
     char buf[4096];
@@ -162,6 +181,18 @@ std::map<int, PortInfo> scan_ports(int start, int end) {
             std::string cmd = read_cmdline(pid);
             if (!cmd.empty()) info.cmd = cmd;
             info.cwd = read_cwd(pid);
+
+            // Detección de pm2: sus procesos gestionados llevan pm_id/name en el
+            // entorno. Nos deja operar vía `pm2` en vez de kill/relaunch crudos
+            // (matar a secas no sirve: pm2 lo revive).
+            auto env = read_environ(pid);
+            if (env.count("pm_id")) {
+                info.is_pm2 = true;
+                auto n = env.find("name");
+                info.pm2_name = (n != env.end() && !n->second.empty())
+                                    ? n->second
+                                    : env["pm_id"];
+            }
         }
         if (info.cmd.empty()) info.cmd = info.app;
 

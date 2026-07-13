@@ -23,6 +23,7 @@ json to_json(const PortInfo& p) {
         {"app", p.app},           {"cmd", p.cmd},
         {"cwd", p.cwd},           {"is_docker", p.is_docker},
         {"container", p.container}, {"image", p.image},
+        {"is_pm2", p.is_pm2},       {"pm2_name", p.pm2_name},
     };
 }
 
@@ -36,6 +37,8 @@ PortInfo port_from_json(const json& j) {
     p.is_docker = j.value("is_docker", false);
     p.container = j.value("container", "");
     p.image = j.value("image", "");
+    p.is_pm2 = j.value("is_pm2", false);
+    p.pm2_name = j.value("pm2_name", "");
     return p;
 }
 

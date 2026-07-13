@@ -54,6 +54,15 @@ std::string stop_container(const std::string& container) {
     return "Contenedor '" + container + "' detenido (docker stop).";
 }
 
+std::string pm2_stop(const std::string& name) {
+    if (name.empty()) return "No hay nombre de app pm2 para detener.";
+    std::string cmd = "pm2 stop " + sh_quote(name) + " >/dev/null 2>&1";
+    int rc = std::system(cmd.c_str());
+    if (rc != 0)
+        return "pm2 stop devolvió código " + std::to_string(rc) + " (¿pm2 en PATH?).";
+    return "App pm2 '" + name + "' detenida (pm2 stop).";
+}
+
 std::string launch_process(const PortInfo& info) {
     if (info.is_docker) {
         if (info.container.empty())
@@ -64,6 +73,16 @@ std::string launch_process(const PortInfo& info) {
             return "docker start devolvió código " + std::to_string(rc) +
                    " (¿el contenedor todavía existe?).";
         return "Contenedor '" + info.container + "' iniciado (docker start).";
+    }
+    if (info.is_pm2) {
+        if (info.pm2_name.empty())
+            return "No hay nombre de app pm2 guardado para relanzar.";
+        std::string cmd = "pm2 start " + sh_quote(info.pm2_name) + " >/dev/null 2>&1";
+        int rc = std::system(cmd.c_str());
+        if (rc != 0)
+            return "pm2 start devolvió código " + std::to_string(rc) +
+                   " (¿la app sigue en pm2?).";
+        return "App pm2 '" + info.pm2_name + "' iniciada (pm2 start).";
     }
     if (info.cmd.empty())
         return "No hay comando guardado para relanzar este servicio.";

@@ -15,6 +15,10 @@ std::string kill_process(int pid);
 // matarlo no detendría el contenedor. Devuelve un mensaje legible.
 std::string stop_container(const std::string& container);
 
+// Detiene una app gestionada por pm2 (pm2 stop). Se usa en vez de kill_process
+// porque pm2 relanzaría el proceso si solo se le manda SIGTERM. Mensaje legible.
+std::string pm2_stop(const std::string& name);
+
 // Relanza un servicio a partir de su comando y directorio cacheados.
 // Lo hace en segundo plano (setsid) para que sobreviva al cierre de la TUI.
 // Devuelve un mensaje legible con el resultado.

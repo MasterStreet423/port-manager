@@ -27,6 +27,7 @@ Color state_color(State s) {
 
 std::string display_app(const CacheEntry& e) {
     if (e.info.is_docker) return "🐳 " + e.info.container;
+    if (e.info.is_pm2) return "⚡ " + e.info.pm2_name;
     return e.info.app;
 }
 
@@ -218,6 +219,7 @@ int main() {
         if (!rows.empty() && selected < (int)rows.size()) {
             const PortInfo& info = rows[selected].info;
             message = info.is_docker ? stop_container(info.container)
+                      : info.is_pm2  ? pm2_stop(info.pm2_name)
                                      : kill_process(info.pid);
             do_refresh();
             show_msg = true;
@@ -228,11 +230,16 @@ int main() {
     auto kill_dialog = Renderer(kill_container, [&] {
         bool has = !rows.empty() && selected < (int)rows.size();
         bool dock = has && rows[selected].info.is_docker;
+        bool pm2 = has && rows[selected].info.is_pm2;
         std::string who = has ? display_app(rows[selected]) : "";
-        std::string sub = dock ? "docker stop"
-                               : "PID " + std::to_string(has ? rows[selected].info.pid : 0);
+        std::string sub = dock  ? "docker stop"
+                          : pm2 ? "pm2 stop"
+                                : "PID " + std::to_string(has ? rows[selected].info.pid : 0);
+        std::string title = dock  ? "¿Detener el contenedor?"
+                            : pm2 ? "¿Detener la app pm2?"
+                                  : "¿Matar el proceso?";
         return vbox({
-                   text(dock ? "¿Detener el contenedor?" : "¿Matar el proceso?") | bold | center,
+                   text(title) | bold | center,
                    separator(),
                    text(who + "  (" + sub + ")") | center,
                    separator(),
@@ -260,6 +267,9 @@ int main() {
             body.push_back(hbox({text("Contenedor: ") | bold, paragraph(p.container)}));
             body.push_back(hbox({text("Imagen:     ") | bold, paragraph(p.image)}));
             body.push_back(text("(docker start)") | dim | center);
+        } else if (p.is_pm2) {
+            body.push_back(hbox({text("App pm2: ") | bold, paragraph(p.pm2_name)}));
+            body.push_back(text("(pm2 start)") | dim | center);
         } else {
             body.push_back(hbox({text("Comando: ") | bold, paragraph(p.cmd)}));
             body.push_back(hbox({text("En:      ") | bold, paragraph(p.cwd.empty() ? "." : p.cwd)}));
@@ -284,7 +294,11 @@ int main() {
     auto replace_dialog = Renderer(replace_container, [&] {
         const CacheEntry* e = find_entry(replace_port);
         std::string oldn = e ? e->info.app : "?";
-        std::string newn = e ? (e->incoming.is_docker ? e->incoming.container : e->incoming.app) : "?";
+        std::string newn = "?";
+        if (e) {
+            const PortInfo& in = e->incoming;
+            newn = in.is_docker ? in.container : in.is_pm2 ? in.pm2_name : in.app;
+        }
         return vbox({
                    text("⚠  Cambio detectado en el puerto " + std::to_string(replace_port)) |
                        bold | color(Color::Yellow) | center,
@@ -354,14 +368,17 @@ int main() {
         }
         if (e == Event::Character("x") || e == Event::Delete) {
             if (!rows.empty() &&
-                (rows[selected].info.pid > 0 || rows[selected].info.is_docker))
+                (rows[selected].info.pid > 0 || rows[selected].info.is_docker ||
+                 rows[selected].info.is_pm2))
                 show_kill = true;
             return true;
         }
         if (e == Event::Character("l")) {
             if (!rows.empty()) {
                 const PortInfo& info = rows[selected].info;
-                bool ok = info.is_docker ? !info.container.empty() : !info.cmd.empty();
+                bool ok = info.is_docker ? !info.container.empty()
+                          : info.is_pm2  ? !info.pm2_name.empty()
+                                         : !info.cmd.empty();
                 if (ok) show_launch = true;
             }
             return true;
