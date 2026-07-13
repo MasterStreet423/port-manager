@@ -213,10 +213,12 @@ int main() {
     });
 
     // ---- Modal: confirmar kill ----
-    auto kill_yes = Button("Sí, matar", [&] {
+    auto kill_yes = Button("Sí", [&] {
         show_kill = false;
         if (!rows.empty() && selected < (int)rows.size()) {
-            message = kill_process(rows[selected].info.pid);
+            const PortInfo& info = rows[selected].info;
+            message = info.is_docker ? stop_container(info.container)
+                                     : kill_process(info.pid);
             do_refresh();
             show_msg = true;
         }
@@ -224,12 +226,15 @@ int main() {
     auto kill_no = Button("Cancelar", [&] { show_kill = false; });
     auto kill_container = Container::Horizontal({kill_yes, kill_no});
     auto kill_dialog = Renderer(kill_container, [&] {
-        std::string who = rows.empty() ? "" : display_app(rows[selected]);
-        int pid = rows.empty() ? 0 : rows[selected].info.pid;
+        bool has = !rows.empty() && selected < (int)rows.size();
+        bool dock = has && rows[selected].info.is_docker;
+        std::string who = has ? display_app(rows[selected]) : "";
+        std::string sub = dock ? "docker stop"
+                               : "PID " + std::to_string(has ? rows[selected].info.pid : 0);
         return vbox({
-                   text("¿Matar el proceso?") | bold | center,
+                   text(dock ? "¿Detener el contenedor?" : "¿Matar el proceso?") | bold | center,
                    separator(),
-                   text(who + "  (PID " + std::to_string(pid) + ")") | center,
+                   text(who + "  (" + sub + ")") | center,
                    separator(),
                    hbox({kill_yes->Render(), text("  "), kill_no->Render()}) | center,
                }) |
@@ -250,15 +255,18 @@ int main() {
     auto launch_dialog = Renderer(launch_container, [&] {
         const PortInfo blank;
         const PortInfo& p = rows.empty() ? blank : rows[selected].info;
-        return vbox({
-                   text("¿Relanzar este servicio?") | bold | center,
-                   separator(),
-                   hbox({text("Comando: ") | bold, paragraph(p.cmd)}),
-                   hbox({text("En:      ") | bold, paragraph(p.cwd.empty() ? "." : p.cwd)}),
-                   separator(),
-                   hbox({launch_yes->Render(), text("  "), launch_no->Render()}) | center,
-               }) |
-               border | bgcolor(Color::Black) | size(WIDTH, EQUAL, 60);
+        Elements body{text("¿Relanzar este servicio?") | bold | center, separator()};
+        if (p.is_docker) {
+            body.push_back(hbox({text("Contenedor: ") | bold, paragraph(p.container)}));
+            body.push_back(hbox({text("Imagen:     ") | bold, paragraph(p.image)}));
+            body.push_back(text("(docker start)") | dim | center);
+        } else {
+            body.push_back(hbox({text("Comando: ") | bold, paragraph(p.cmd)}));
+            body.push_back(hbox({text("En:      ") | bold, paragraph(p.cwd.empty() ? "." : p.cwd)}));
+        }
+        body.push_back(separator());
+        body.push_back(hbox({launch_yes->Render(), text("  "), launch_no->Render()}) | center);
+        return vbox(std::move(body)) | border | bgcolor(Color::Black) | size(WIDTH, EQUAL, 60);
     });
 
     // ---- Modal: reemplazo detectado ----
@@ -345,13 +353,17 @@ int main() {
             return true;
         }
         if (e == Event::Character("x") || e == Event::Delete) {
-            if (!rows.empty() && rows[selected].info.pid > 0) show_kill = true;
+            if (!rows.empty() &&
+                (rows[selected].info.pid > 0 || rows[selected].info.is_docker))
+                show_kill = true;
             return true;
         }
         if (e == Event::Character("l")) {
-            if (!rows.empty() && !rows[selected].info.is_docker &&
-                !rows[selected].info.cmd.empty())
-                show_launch = true;
+            if (!rows.empty()) {
+                const PortInfo& info = rows[selected].info;
+                bool ok = info.is_docker ? !info.container.empty() : !info.cmd.empty();
+                if (ok) show_launch = true;
+            }
             return true;
         }
         return false;

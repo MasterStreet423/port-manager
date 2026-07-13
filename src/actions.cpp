@@ -44,9 +44,27 @@ std::string kill_process(int pid) {
     return "Proceso " + std::to_string(pid) + " terminado (SIGTERM).";
 }
 
+std::string stop_container(const std::string& container) {
+    if (container.empty()) return "No hay nombre de contenedor para detener.";
+    std::string cmd = "docker stop " + sh_quote(container) + " >/dev/null 2>&1";
+    int rc = std::system(cmd.c_str());
+    if (rc != 0)
+        return "docker stop devolvió código " + std::to_string(rc) +
+               " (¿docker disponible? ¿permisos?).";
+    return "Contenedor '" + container + "' detenido (docker stop).";
+}
+
 std::string launch_process(const PortInfo& info) {
-    if (info.is_docker)
-        return "Relanzar contenedores docker no está soportado (no guardamos el 'docker run').";
+    if (info.is_docker) {
+        if (info.container.empty())
+            return "No hay nombre de contenedor guardado para relanzar.";
+        std::string cmd = "docker start " + sh_quote(info.container) + " >/dev/null 2>&1";
+        int rc = std::system(cmd.c_str());
+        if (rc != 0)
+            return "docker start devolvió código " + std::to_string(rc) +
+                   " (¿el contenedor todavía existe?).";
+        return "Contenedor '" + info.container + "' iniciado (docker start).";
+    }
     if (info.cmd.empty())
         return "No hay comando guardado para relanzar este servicio.";
 
