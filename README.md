@@ -18,8 +18,12 @@ proyectos y contenedores docker) pero interactivo y con memoria.
   decides (`Aceptar` / `Rechazar`).
 - **Matar** el proceso seleccionado (SIGTERM y, si no cede, SIGKILL).
 - **Relanzar** un servicio muerto usando el comando y directorio cacheados.
-- Sigue reconociendo contenedores **docker** (nombre + imagen) igual que el
-  script original.
+- **Docker**: reconoce contenedores (nombre + imagen) de forma robusta —también
+  con `userland-proxy: false` o rootless— y usa `docker stop` / `docker start`
+  al matar/relanzar (matar el `docker-proxy` no detendría el contenedor).
+- **pm2**: detecta procesos gestionados por pm2 y usa `pm2 stop` / `pm2 start`
+  en vez de `kill`, porque pm2 revive un proceso al que solo se le manda
+  SIGTERM.
 
 ## Compilar
 
@@ -57,13 +61,20 @@ rango configurado y el histórico de puertos. Bórralo para empezar de cero.
 ## Detalles de implementación
 
 - `src/scanner.*` — una sola llamada a `ss -Htnlp`, enriquecida leyendo
-  `/proc/<pid>/{comm,cmdline,cwd}`; docker vía `docker ps --filter publish=`.
+  `/proc/<pid>/{comm,cmdline,cwd,environ}`; docker vía una sola `docker ps`
+  (parseando la columna `Ports`); pm2 vía `pm_id`/`name` en `/proc/<pid>/environ`.
 - `src/cache.*` — persistencia JSON y la máquina de estados
   `ACTIVO / NUEVO / MUERTO / REEMPLAZADO`.
-- `src/actions.*` — matar (`kill(2)`) y relanzar (`setsid` en el cwd guardado).
+- `src/actions.*` — matar/detener (`kill(2)`, `docker stop`, `pm2 stop`) y
+  relanzar (`setsid` en el cwd guardado, `docker start`, `pm2 start`).
 - `src/main.cpp` — la TUI con FTXUI.
 
 ### Limitaciones
 
-- Relanzar contenedores docker no está soportado (no guardamos el `docker run`).
-- Para ver el `cmd`/`cwd` de procesos de otros usuarios necesitas `sudo`.
+- Docker en modo `--network host` se ve como un proceso normal (no publica con
+  `-p`, así que no aparece como docker); matarlo con SIGTERM sí detiene su
+  proceso.
+- `docker start` / `pm2 start` requieren que el contenedor/app sigan existiendo
+  (detenidos, no eliminados).
+- Para ver el `cmd`/`cwd`/`environ` de procesos de otros usuarios necesitas
+  `sudo`.
